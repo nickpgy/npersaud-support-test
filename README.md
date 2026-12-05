@@ -1,23 +1,25 @@
 # NPersaud Support Menu Test
 
-Standalone PowerShell test for 64-bit Intel and AMD Windows. Built by NPersaud Tech Solutions. Support on WhatsApp at +592 635 5133.
+Standalone PowerShell test for 64-bit Intel and AMD Windows. Built by NPersaud Tech Solutions. WhatsApp +592 635 5133.
 
 ## Test on Windows
 
-Download `support.ps1` from the [v0.1.0 test release](https://github.com/nickpgy/npersaud-support-test/releases/tag/v0.1.0). Open Windows PowerShell in the download folder and run:
+Paste this in Windows PowerShell to run the v0.2.0 test build:
 
 ```powershell
-Get-Content -Raw .\support.ps1 | iex
+irm 'https://raw.githubusercontent.com/nickpgy/npersaud-support-test/v0.2.0/support.ps1' | iex
 ```
 
-The menu has three options:
+Press a menu number to select it immediately. On the main screen, **1** opens portable RustDesk and **0** exits. On a submenu, **0** returns to the previous screen.
 
-1. **Set up remote support** downloads and verifies portable RustDesk, requests Windows approval, and displays its ID when available. Approve the incoming connection in RustDesk.
-2. **Microsoft Activation** shows the official Chris Titus Tech WinUtil command and opens its documentation. Windows and Office activation still use a valid Microsoft license.
-3. **Start a one-hour Tailcat Remote Desktop session** requires Remote Desktop to be enabled on the Windows host. Keep the host window open and share the generated Desktop `client.bat` privately. Use the local Remote Desktop address printed in the client window to connect. Remote Desktop requires an authorized Windows login.
+For testing, press **9** on the main screen to open the unlisted beta menu. It contains alternate support tools, WinUtil, Tailcat, and installed RustDesk service recovery. The key is a menu shortcut, so anyone with the script can use it.
 
-The Tailcat session expires after one hour. A copied invitation expires with the host session and removes itself if opened after expiry.
+- **RustDesk** checks the official latest stable release and verifies its SHA-256. It opens in portable mode without requesting startup elevation. Use RustDesk's own controls if a session needs elevation.
+- **AnyDesk** and **TeamViewer QuickSupport** open official portable downloads after verifying their Windows publisher signatures.
+- **Microsoft Quick Assist** opens the installed Windows app or its Microsoft Store page.
+- **WinUtil** opens in a separate administrator PowerShell after Windows approval.
+- **Tailcat** requires Remote Desktop to be enabled on the Windows host. Keep the host window open and share the generated Desktop `client.bat` privately. The invitation and tunnel expire after an hour. If Defender blocks the file, check Windows Security's Protection History and submit the exact detection and file for [Microsoft review](https://www.microsoft.com/en-us/wdsi/filesubmission).
 
 ## Status
 
-Test build. The PowerShell menu, Linux Tailcat forwarding and three-device roster have been checked. Windows batch launch, scheduled deletion, actual RDP login and cross-network behavior still need a Windows test.
+Test build. Menu navigation without Enter and the RustDesk download and hash have been checked. Windows application launch, RustDesk’s Ready status, WinUtil elevation, scheduled deletion, and RDP login need a local Windows test.

@@ -116,7 +116,7 @@ Unregister-ScheduledTask -TaskName '$taskName' -Confirm:`$false -ErrorAction Sil
         if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $hash) { throw 'Tailcat checksum mismatch.' }
         Expand-Archive -LiteralPath $archive -DestinationPath $Directory
         $binary = Get-ChildItem -LiteralPath $Directory -Filter 'tailcat.exe' -File -Recurse | Select-Object -First 1
-        if (!$binary) { throw 'The Tailcat download did not contain tailcat.exe.' }
+        if (!$binary) { throw 'Tailcat was unavailable after extraction. Check Windows Security > Protection history for a blocked or quarantined file.' }
         $binary.FullName
     }
 
@@ -267,92 +267,181 @@ Unregister-ScheduledTask -TaskName '$taskName' -Confirm:`$false -ErrorAction Sil
         }
     }
 
-    Write-Host ''
-    Write-Host 'Built by NPersaud Tech Solutions'
-    Write-Host 'Need help? WhatsApp +592 635 5133'
-    Write-Host ''
-    Write-Host '  1. Set up remote support'
-    Write-Host '  2. Microsoft Activation (Chris Titus Tech WinUtil)'
-    Write-Host '  3. Start a one-hour Tailcat Remote Desktop session'
-    Write-Host '  Q. Quit'
-    do {
-        $choice = ([string](Read-Host 'Choose an option, then press Enter')).Trim()
-        if ($choice -notin '1', '2', '3', 'Q') {
-            Write-Host 'Please enter 1, 2, 3, or Q.'
+    function Get-RustDeskAsset {
+        $fallback = @{
+            Version = '1.5.3'
+            Url = 'https://github.com/rustdesk/rustdesk/releases/download/1.5.3/rustdesk-1.5.3-x86_64.exe'
+            Sha256 = '523ba0efbf62a21739961b62c7daaffb44d3da86139c546b364fd4e1333ed249'
         }
-    } until ($choice -in '1', '2', '3', 'Q')
+        try {
+            $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/rustdesk/rustdesk/releases/latest' -UseBasicParsing -TimeoutSec 15 -Headers @{
+                'User-Agent' = 'NPersaud-Tech-Solutions-Support'
+                'Accept' = 'application/vnd.github+json'
+            }
+            $version = [string]$release.tag_name
+            if ($release.prerelease -or $version -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a stable release.' }
+            $fileName = "rustdesk-$($version.TrimStart('v'))-x86_64.exe"
+            $url = "https://github.com/rustdesk/rustdesk/releases/download/$version/$fileName"
+            $asset = $release.assets | Where-Object { $_.name -ceq $fileName -and $_.browser_download_url -ceq $url } | Select-Object -First 1
+            if ($asset.digest -notmatch '^sha256:([0-9a-f]{64})$') { throw 'No official checksum for the release.' }
+            @{ Version = $version; Url = $url; Sha256 = $Matches[1] }
+        } catch {
+            Write-Host "Live version check unavailable. Using verified RustDesk $($fallback.Version)."
+            $fallback
+        }
+    }
 
-    switch ($choice) {
-        'Q' { return }
-        '2' {
-            Write-Host 'Opens Chris Titus Tech WinUtil, an independent Windows setup and troubleshooting utility.'
-            Write-Host 'For activation, use a valid Microsoft license in Windows Settings or Office.'
-            Write-Host 'Official WinUtil command (run in an administrator PowerShell on Windows 11):'
-            Write-Host 'irm "https://christitus.com/win" | iex'
-            Start-Process 'https://winutil.christitus.com/guides/getting-started/'
+    function Open-SupportedApp {
+        param([ValidateSet('RustDesk','AnyDesk','QuickAssist','TeamViewer')][string]$Name)
+
+        if ($Name -eq 'QuickAssist') {
+            $quickAssist = Get-StartApps | Where-Object { $_.AppID -like 'MicrosoftCorporationII.QuickAssist_*!*' } | Select-Object -First 1
+            if ($quickAssist) {
+                Start-Process -FilePath 'explorer.exe' -ArgumentList ('shell:AppsFolder\' + $quickAssist.AppID)
+            } else {
+                Write-Host 'Opening the Microsoft Store page for Quick Assist.'
+                Start-Process 'https://apps.microsoft.com/detail/9p7bp5vnwkx5'
+            }
             return
         }
-        '3' {
-            if ($env:OS -ne 'Windows_NT') { throw 'Run this option from Windows PowerShell.' }
-            $desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
-            if (!$desktop -or !(Test-Path -LiteralPath $desktop -PathType Container)) {
-                throw 'Windows could not find your Desktop folder.'
+
+        $publisher = $null
+        $asset = $null
+        switch ($Name) {
+            'RustDesk' {
+                $asset = Get-RustDeskAsset
+                $url = $asset.Url
+                $fileName = 'RustDesk.exe'
+                Write-Host "Downloading RustDesk $($asset.Version)..."
             }
-            $hostBatch = Join-Path $desktop 'host.bat'
-            if ((Test-Path -LiteralPath $hostBatch) -or (Test-Path -LiteralPath (Join-Path $desktop 'client.bat'))) {
-                throw 'host.bat or client.bat already exists on your Desktop. Move it before starting another session.'
+            'AnyDesk' {
+                $url = 'https://download.anydesk.com/AnyDesk.exe'
+                $publisher = 'AnyDesk Software GmbH'
+                $fileName = 'AnyDesk.exe'
+                Write-Host 'Downloading portable AnyDesk...'
             }
-            $deadline = [DateTimeOffset]::UtcNow.AddHours(1).ToUnixTimeSeconds()
-            Write-SupportBatch $hostBatch 'Host' $deadline
-            Start-SupportFileExpiry $hostBatch $deadline
-            Write-Host 'Keep the new window open. It will save client.bat on your Desktop when the tunnel is ready.'
-            Start-Process -FilePath $hostBatch
-            return
+            'TeamViewer' {
+                $url = 'https://download.teamviewer.com/download/TeamViewerQS_x64.exe'
+                $publisher = 'TeamViewer Germany GmbH'
+                $fileName = 'TeamViewerQS.exe'
+                Write-Host 'Downloading TeamViewer QuickSupport...'
+            }
+        }
+
+        $directory = Join-Path ([IO.Path]::GetTempPath()) ("NPersaud-Support-$([guid]::NewGuid())")
+        [void][IO.Directory]::CreateDirectory($directory)
+        $file = Join-Path $directory $fileName
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file -TimeoutSec 180
+            if ($asset) {
+                if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $asset.Sha256) {
+                    throw 'The RustDesk download did not match its official SHA-256 checksum.'
+                }
+            } else {
+                $signature = Get-AuthenticodeSignature -LiteralPath $file
+                if ($signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or
+                    $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne $publisher) {
+                    throw "Windows could not verify the download signature for $publisher."
+                }
+            }
+            Start-Process -FilePath $file
+        } catch {
+            Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue
+            throw
         }
     }
 
-    $releaseUrl = 'https://github.com/rustdesk/rustdesk/releases/download/1.5.3/rustdesk-1.5.3-x86_64.exe'
-    $expectedHash = '523ba0efbf62a21739961b62c7daaffb44d3da86139c546b364fd4e1333ed249'
-    $file = Join-Path ([IO.Path]::GetTempPath()) "RustDesk-qs-$([guid]::NewGuid()).exe"
-
-    try {
-        Write-Host 'Downloading portable RustDesk...'
-        Invoke-WebRequest -UseBasicParsing -Uri $releaseUrl -OutFile $file -TimeoutSec 180
-        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expectedHash) {
-            throw 'The RustDesk download did not match its expected checksum.'
-        }
-        Write-Host 'When Windows asks to allow RustDesk to make changes, choose Yes to allow administrator access.'
-        # The -qs- name activates RustDesk's portable Quick Support mode.
-        Start-Process -FilePath $file
-    } catch {
-        Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
-        throw
+    function Open-WinUtil {
+        # A separate elevated window keeps the support menu in its original console.
+        Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList '-NoLogo -NoProfile -NoExit -Command "irm ''https://christitus.com/win'' | iex"'
     }
 
-    $idFile = "$file.id.txt"
-    $id = $null
-    try {
-        Start-Process -FilePath $file -ArgumentList '--get-id' -RedirectStandardOutput $idFile
-        for ($attempt = 0; $attempt -lt 24; $attempt++) {
-            $line = Get-Content -LiteralPath $idFile -ErrorAction SilentlyContinue |
-                Where-Object { $_ -match '^\s*[0-9]{6,15}\s*$|^\s*[0-9]{1,3}(\s+[0-9]{3}){1,4}\s*$' } |
-                Select-Object -Last 1
-            if ($line) {
-                $id = $line -replace '\s', ''
-                break
+    function Open-RustDeskServiceRecovery {
+        $service = Get-Service -Name 'RustDesk' -ErrorAction SilentlyContinue
+        if (!$service) { throw 'No installed RustDesk service was found. Open RustDesk from the main menu.' }
+        $command = "Restart-Service -Name 'RustDesk' -ErrorAction Stop; Get-Service -Name 'RustDesk'"
+        Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList "-NoLogo -NoProfile -NoExit -Command `"$command`""
+    }
+
+    function Start-TailcatDesktopSession {
+        if ($env:OS -ne 'Windows_NT') { throw 'Run this option from Windows PowerShell.' }
+        $desktop = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
+        if (!$desktop -or !(Test-Path -LiteralPath $desktop -PathType Container)) {
+            throw 'Windows could not find your Desktop folder.'
+        }
+        $hostBatch = Join-Path $desktop 'host.bat'
+        if ((Test-Path -LiteralPath $hostBatch) -or (Test-Path -LiteralPath (Join-Path $desktop 'client.bat'))) {
+            throw 'host.bat or client.bat already exists on your Desktop. Move it before starting another session.'
+        }
+        $deadline = [DateTimeOffset]::UtcNow.AddHours(1).ToUnixTimeSeconds()
+        Write-SupportBatch $hostBatch 'Host' $deadline
+        Start-SupportFileExpiry $hostBatch $deadline
+        Write-Host 'If Windows Security blocks Tailcat, check Protection History.'
+        Start-Process -FilePath $hostBatch
+    }
+
+    function Read-SupportKey {
+        try {
+            return $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown').Character
+        } catch {
+            return [Console]::ReadKey($true).KeyChar
+        }
+    }
+
+    function Invoke-SupportMenu {
+        param([scriptblock]$ReadKey = { Read-SupportKey })
+        $page = 'Main'
+        $message = ''
+        do {
+            Clear-Host
+            Write-Host 'NPersaud Tech Solutions | Support'
+            Write-Host 'WhatsApp +592 635 5133'
+            Write-Host ''
+            switch ($page) {
+                'Main' {
+                    Write-Host '  1. Open RustDesk'
+                    Write-Host '  0. Exit'
+                }
+                'Beta' {
+                    Write-Host '  1. Remote support tools'
+                    Write-Host '  2. Microsoft Activation (Chris Titus Tech WinUtil)'
+                    Write-Host '  3. Tailcat Remote Desktop (beta)'
+                    Write-Host '  4. Restart installed RustDesk service'
+                    Write-Host '  0. Back'
+                }
+                'Tools' {
+                    Write-Host '  1. RustDesk'
+                    Write-Host '  2. AnyDesk'
+                    Write-Host '  3. Microsoft Quick Assist'
+                    Write-Host '  4. TeamViewer QuickSupport'
+                    Write-Host '  0. Back'
+                }
             }
-            Start-Sleep -Milliseconds 250
-        }
-    } catch {
-        # An unavailable ID does not prevent the customer from using RustDesk.
-    } finally {
-        Remove-Item -LiteralPath $idFile -ErrorAction SilentlyContinue
+            if ($message) { Write-Host "`n$message" }
+            Write-Host "`nPress a number to select."
+            $key = [string](& $ReadKey)
+            $message = ''
+            try {
+                switch ("$page/$key") {
+                    'Main/0' { return }
+                    'Main/1' { Open-SupportedApp 'RustDesk'; $message = 'Opened RustDesk.' }
+                    'Main/9' { $page = 'Beta' }
+                    'Beta/0' { $page = 'Main' }
+                    'Beta/1' { $page = 'Tools' }
+                    'Beta/2' { Open-WinUtil; $message = 'Opened WinUtil in a separate window.' }
+                    'Beta/3' { Start-TailcatDesktopSession; $message = 'Check the Tailcat host window.' }
+                    'Beta/4' { Open-RustDeskServiceRecovery; $message = 'Check the RustDesk recovery window.' }
+                    'Tools/0' { $page = 'Beta' }
+                    'Tools/1' { Open-SupportedApp 'RustDesk'; $message = 'Opened RustDesk.' }
+                    'Tools/2' { Open-SupportedApp 'AnyDesk'; $message = 'Opened AnyDesk.' }
+                    'Tools/3' { Open-SupportedApp 'QuickAssist'; $message = 'Check the Quick Assist window or Microsoft Store page.' }
+                    'Tools/4' { Open-SupportedApp 'TeamViewer'; $message = 'Opened TeamViewer QuickSupport.' }
+                }
+            } catch {
+                $message = $_.Exception.Message
+            }
+        } while ($true)
     }
 
-    if ($id) {
-        Write-Host "RustDesk ID: $id"
-    } else {
-        Write-Host 'Please read Your ID from the RustDesk window.'
-    }
-    Write-Host 'Tell your technician the RustDesk ID, then click Accept when they connect.'
+    Invoke-SupportMenu
 }
